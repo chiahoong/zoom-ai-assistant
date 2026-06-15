@@ -3,17 +3,7 @@ export default async function handler(req, res) {
     return res.status(405).json({ error: 'Method not allowed' })
   }
 
-  const apiKey = process.env.ANTHROPIC_API_KEY
-  if (!apiKey) {
-    return res.status(500).json({ error: 'ANTHROPIC_API_KEY not set in Vercel environment variables.' })
-  }
-
-  const { system, messages, max_tokens } = req.body
-  if (!messages || !Array.isArray(messages)) {
-    return res.status(400).json({ error: 'Invalid request: messages array required' })
-  }
-
-  // Strip every non-ASCII character to prevent ByteString fetch errors
+  // 1. Strip every non-ASCII character to prevent ByteString fetch errors
   function toAscii(str) {
     if (typeof str !== 'string') return str
     // Replace common Unicode punctuation with ASCII equivalents
@@ -24,8 +14,20 @@ export default async function handler(req, res) {
       .replace(/\u2014/g, '-')
       .replace(/\u2026/g, '...')
       .replace(/\u00A0/g, ' ')
-      // Remove anything still above 127
+      // Remove anything still above 127 (like hidden Cyrillic letters or bad spaces)
       .replace(/[^\x00-\x7F]/g, '')
+  }
+
+  // 2. Read and immediately CLEAN the API key using the function above
+  const rawApiKey = process.env.ANTHROPIC_API_KEY
+  if (!rawApiKey) {
+    return res.status(500).json({ error: 'ANTHROPIC_API_KEY not set in environment variables.' })
+  }
+  const apiKey = toAscii(rawApiKey).trim()
+
+  const { system, messages, max_tokens } = req.body
+  if (!messages || !Array.isArray(messages)) {
+    return res.status(400).json({ error: 'Invalid request: messages array required' })
   }
 
   const cleanSystem = system ? toAscii(system) : undefined
@@ -47,19 +49,23 @@ export default async function handler(req, res) {
       headers: {
         'content-type': 'application/json',
         'anthropic-version': '2023-06-01',
-        'x-api-key': apiKey,
+        'x-api-key': apiKey, // Using the safely cleaned key here
       },
       body: JSON.stringify(payload),
     })
 
-    const data = await response.json()
     if (!response.ok) {
-      return res.status(response.status).json({ error: data?.error?.message || 'Anthropic API error' })
+      const errorData = await response.json().catch(() => ({}))
+      console.error('Anthropic API Error:', errorData)
+      return res.status(response.status).json({
+        error: errorData.error?.message || 'Error communicating with Anthropic API',
+      })
     }
 
-    const text = (data.content || []).map((b) => b.text || '').join('')
-    return res.status(200).json({ text })
-  } catch (err) {
-    return res.status(500).json({ error: 'Server error: ' + (err.message || 'unknown') })
+    const data = await response.json()
+    return res.status(200).json(data)
+  } catch (error) {
+    console.error('Server Handler Error:', error)
+    return res.status(500).json({ error: error.message || 'Internal server error' })
   }
 }
