@@ -6,7 +6,6 @@ export default async function handler(req, res) {
   // 1. Strip every non-ASCII character to prevent ByteString fetch errors
   function toAscii(str) {
     if (typeof str !== 'string') return str
-    // Replace common Unicode punctuation with ASCII equivalents
     return str
       .replace(/[\u2018\u2019\u0060]/g, "'")
       .replace(/[\u201C\u201D]/g, '"')
@@ -14,11 +13,10 @@ export default async function handler(req, res) {
       .replace(/\u2014/g, '-')
       .replace(/\u2026/g, '...')
       .replace(/\u00A0/g, ' ')
-      // Remove anything still above 127 (like hidden Cyrillic letters or bad spaces)
       .replace(/[^\x00-\x7F]/g, '')
   }
 
-  // 2. Read and immediately CLEAN the API key using the function above
+  // 2. Read and immediately CLEAN the API key
   const rawApiKey = process.env.ANTHROPIC_API_KEY
   if (!rawApiKey) {
     return res.status(500).json({ error: 'ANTHROPIC_API_KEY not set in environment variables.' })
@@ -49,7 +47,7 @@ export default async function handler(req, res) {
       headers: {
         'content-type': 'application/json',
         'anthropic-version': '2023-06-01',
-        'x-api-key': apiKey, // Using the safely cleaned key here
+        'x-api-key': apiKey,
       },
       body: JSON.stringify(payload),
     })
@@ -63,7 +61,12 @@ export default async function handler(req, res) {
     }
 
     const data = await response.json()
-    return res.status(200).json(data)
+    
+    // SAFE PARSING: Extract the plain text from Anthropic's content block arrangement
+    // so that index.js can immediately read it as { text: "..." }
+    const aiText = data.content && data.content[0]?.text ? data.content[0].text : '';
+
+    return res.status(200).json({ text: aiText })
   } catch (error) {
     console.error('Server Handler Error:', error)
     return res.status(500).json({ error: error.message || 'Internal server error' })
